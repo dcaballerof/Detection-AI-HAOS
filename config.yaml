@@ -1,0 +1,70 @@
+"""Worker por cámara: captura RTSP + detección + eventos."""
+import cv2, time, logging, os, threading
+log = logging.getLogger("camera")
+
+class CameraWorker:
+    def __init__(self, cam_cfg, engine, mqtt, store, interval=1.0, learning=True):
+        self.cfg = cam_cfg
+        self.name = cam_cfg.get("name", "camera")
+        self.url = cam_cfg.get("rtsp_url")
+        self.filters = cam_cfg.get("detect") or ["person","animal","vehicle","plate","face"]
+        self.engine = engine
+        self.mqtt = mqtt
+        self.store = store
+        self.interval = interval
+        self.learning = learning
+        self.last_frame = None
+        self._stop = False
+        self._active = {}
+
+    def stop(self): self._stop = True
+
+    def run(self):
+        log.info("[%s] iniciando captura %s", self.name, self.url)
+        while not self._stop:
+            cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
+            if not cap.isOpened():
+                log.warning("[%s] no se pudo abrir stream, reintentando en 5s", self.name)
+                time.sleep(5); continue
+            last = 0
+            while not self._stop:
+                ok, frame = cap.read()
+                if not ok:
+                    log.warning("[%s] frame perdido, reconectando", self.name); break
+                now = time.time()
+                if now - last < self.interval:
+                    continue
+                last = now
+                self.last_frame = frame
+                try:
+                    dets = self.engine.detect(frame, self.filters)
+                    dets = self._filter_learned(dets)
+                    self._dispatch(dets, frame)
+                except Exception as e:
+                    log.error("[%s] detección: %s", self.name, e)
+            cap.release()
+
+    def _filter_learned(self, dets):
+        """Elimina detecciones marcadas como falsas alarmas."""
+        out = []
+        for d in dets:
+            if self.store.is_false_positive(self.name, d):
+                continue
+            out.append(d)
+        return out
+
+    def _dispatch(self, dets, frame):
+        by_cat = {}
+        for d in dets:
+            by_cat.setdefault(d["category"], []).append(d)
+        # activar categorías con detecciones
+        for cat, items in by_cat.items():
+            self.mqtt.publish_event(self.name, cat, items)
+            self._active[cat] = time.time()
+            if self.learning:
+                self.store.record_detection(self.name, cat, items, frame)
+        # limpiar categorías sin detección (después de 5s sin verlas)
+        for cat in list(self._active.keys()):
+            if cat not in by_cat and time.time() - self._active[cat] > 5:
+                self.mqtt.publish_clear(self.name, cat)
+                del self._active[cat]

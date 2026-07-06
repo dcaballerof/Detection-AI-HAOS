@@ -1,0 +1,64 @@
+# Vision AI – Home Assistant Add-on
+
+Análisis inteligente de cámaras RTSP con IA local (YOLOv8 + OpenVINO), reconocimiento facial, lectura de matrículas y **modo aprendizaje** para reducir falsas alarmas. Publica eventos por MQTT con auto-descubrimiento, así que aparecen automáticamente como `binary_sensor` en Home Assistant listos para usar en automatizaciones, alarmas y notificaciones.
+
+## Características
+- Detección de **personas, animales, vehículos, matrículas y caras** en streams RTSP.
+- Backend **OpenVINO** (CPU Intel / iGPU) igual que Frigate, con fallback a CPU normal.
+- **MQTT Discovery** – cada cámara crea sensores como `binary_sensor.vision_ai_<cam>_person`.
+- Evento global `vision_ai/events` para automatizaciones avanzadas.
+- **Panel web** en el puerto `8099` para revisar detecciones y marcarlas como correctas o falsas alarmas.
+- **Aprendizaje**: las falsas alarmas marcadas repetidamente se filtran automáticamente por firma (categoría + zona + atributos).
+- Reconocimiento facial: pon fotos `.jpg` con el nombre de la persona en `/share/vision_ai/faces/`.
+- Lectura de matrículas con EasyOCR (recortada del bbox del vehículo).
+
+## Instalación
+1. En Home Assistant: **Ajustes → Add-ons → Tienda de add-ons → ⋮ → Repositorios**.
+2. Añade la URL de tu repositorio (donde subas este zip descomprimido).
+   *O bien copia la carpeta `vision_ai_ha/` en `/addon_configs/local/` (add-on local) y aparecerá en "Local add-ons".*
+3. Instala **Vision AI** y arráncalo.
+
+## Configuración (ejemplo)
+```yaml
+mqtt_host: core-mosquitto
+mqtt_port: 1883
+mqtt_user: hass
+mqtt_password: !secret mqtt_pass
+detection_interval: 1.0
+confidence_threshold: 0.5
+learning_mode: true
+enable_face_recognition: true
+enable_license_plate: true
+cameras:
+  - name: entrada
+    rtsp_url: rtsp://usuario:pass@192.168.1.50:554/stream1
+    detect: [person, vehicle, plate, face]
+  - name: jardin
+    rtsp_url: rtsp://usuario:pass@192.168.1.51:554/stream1
+    detect: [person, animal]
+```
+
+## Uso en automatizaciones
+```yaml
+automation:
+  - alias: Alerta persona en entrada
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.vision_ai_entrada_person
+        to: "on"
+    action:
+      - service: notify.movil
+        data:
+          message: "Persona detectada en la entrada"
+```
+Y usa el topic `vision_ai/events` para reglas más finas (matrícula concreta, cara reconocida, etc.).
+
+## Panel web y aprendizaje
+Abre `http://homeassistant.local:8099` para ver las últimas detecciones y marcar:
+- **✓ Correcta** – solo registra feedback.
+- **✗ Falsa alarma** – tras 2 marcas iguales, esa firma se ignora automáticamente en esa cámara/categoría.
+
+## Notas
+- La primera arrancada tarda unos minutos: descarga el modelo YOLOv8n y lo exporta a OpenVINO.
+- Los snapshots se guardan en `/share/vision_ai/snapshots/`.
+- La base de aprendizaje está en `/share/vision_ai/learning.db` – se conserva entre actualizaciones.

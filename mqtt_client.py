@@ -1,0 +1,13 @@
+opencv-python-headless==4.10.0.84
+numpy==1.26.4
+ultralytics==8.3.40
+openvino==2024.4.0
+paho-mqtt==2.1.0
+fastapi==0.115.4
+uvicorn==0.32.0
+pydantic==2.9.2
+requests==2.32.3
+face-recognition==1.3.0
+easyocr==1.7.2
+python-multipart==0.0.12
+aiofiles==24.1.0
